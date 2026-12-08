@@ -372,14 +372,14 @@ def build_stocks(site_dir, demo=False):
         names = {"AAPL": "Apple Inc.", "NVDA": "NVIDIA Corp.", "NOVO-B.CO": "Novo Nordisk B"}
         closes = {}
         for i, t in enumerate(names):
-            d, c = demo_series(100 + 50 * i, 0.0006, 0.018, 1100, True)
+            d, c = demo_series(100 + 50 * i, 0.0006, 0.018, 1830, True)
             closes[t] = (d, c)
     else:
         import yfinance as yf
         names = stock_universe()
         tickers = sorted(names)
         print(f"Aktieunivers: {len(tickers)} tickers")
-        df = yf.download(tickers, period="3y", interval="1d", auto_adjust=False, threads=True, progress=False, group_by="column")["Close"]
+        df = yf.download(tickers, period="5y", interval="1d", auto_adjust=False, threads=True, progress=False, group_by="column")["Close"]
         closes = {}
         for t in tickers:
             if t not in df.columns:
@@ -390,10 +390,13 @@ def build_stocks(site_dir, demo=False):
     index = []
     for t, (dates, c) in closes.items():
         ma = sma(c, 200)
+        wma = weekly_ma_daily(dates, c)
+        keep = max(0, len(dates) - 760)  # ca. 3 år vises
         dg = 2 if c[-1] >= 1 else 5
         fn = t.replace("^", "_").replace("/", "_") + ".json"
         with open(os.path.join(out_dir, fn), "w") as f:
-            json.dump({"t": t, "n": names.get(t, t), "dates": dates, "close": ser(c, dg), "sma200": ser(ma, dg)}, f, separators=(",", ":"))
+            json.dump({"t": t, "n": names.get(t, t), "dates": dates[keep:], "close": ser(c, dg)[keep:], "sma200": ser(ma, dg)[keep:],
+                       "wma200": ser(wma, dg)[keep:]}, f, separators=(",", ":"))
         index.append([t, names.get(t, t), fn])
     index.sort()
     with open(os.path.join(out_dir, "index.json"), "w") as f:
@@ -473,6 +476,20 @@ def btc_long_history():
     import yfinance as yf
     df = yf.Ticker("BTC-USD").history(period="max", interval="1d")
     return {i.strftime("%Y-%m-%d"): float(v) for i, v in zip(df.index, df["Close"])}
+
+
+def yahoo_max_history(symbol):
+    import yfinance as yf
+    df = yf.Ticker(symbol).history(period="max", interval="1d", auto_adjust=False)
+    return {i.strftime("%Y-%m-%d"): float(v) for i, v in zip(df.index, df["Close"]) if v == v}
+
+
+def weekly_ma_daily(dates, values, n=200):
+    """200-ugers gennemsnit af ugentlige lukkekurser (søndag), lagt ud på de daglige datoer."""
+    import pandas as pd
+    s_ = pd.Series(values, index=pd.to_datetime(dates)).dropna()
+    wk = s_.resample("W-SUN").last().rolling(n).mean()
+    return wk.reindex(pd.to_datetime(dates), method="bfill").values
 
 
 def add_wma200(asset, long_hist):
@@ -599,11 +616,13 @@ def main():
                 dates, close, source = fetch_prices(key, cfg["symbol"])
             out[key] = build_vix(dates, close) if key == "vix" else build_price_asset(dates, close, 0 if key in ("btc", "ndx") else 1)
             out[key].update(name=cfg["name"], symbol=cfg["symbol"], updated=out["generated"], source=source)
-            if key == "btc":
-                try:
+            try:
+                if key == "btc":
                     add_wma200(out[key], {d: c for d, c in zip(dates, close)} if demo else btc_long_history())
-                except Exception as e:
-                    print("FEJL 200W MA:", e)
+                elif key in ("eth", "ndx"):
+                    add_wma200(out[key], {d: c for d, c in zip(dates, close)} if demo else yahoo_max_history(cfg["symbol"]))
+            except Exception as e:
+                print(f"FEJL 200W MA {key}:", e)
         except Exception as e:
             print(f"FEJL {key}: {e}")
             out["errors"][key] = str(e)[:200]

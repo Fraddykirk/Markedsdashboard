@@ -141,7 +141,7 @@ h3{font:700 14px/1.3 var(--body);margin:0}
   </div>
 
   <div class="note">
-    <p><b>Metode.</b> Trendkanal: lineær regression af log(kurs) mod tid over hele perioden; båndene ligger ±1σ og ±2σ af residualerne fra trenden. σ-position viser, hvor mange standardafvigelser dagens kurs ligger fra trenden. MA200 = simpelt 200-dages gennemsnit. 200W MA (BTC) = gennemsnit af de seneste 200 ugentlige lukkekurser. RSI = 14 dage (Wilder). VIX: Bollinger Bands 20 dage ± 2σ. CPI vises som årlig stigning i procent (ikke sæsonkorrigeret).</p>
+    <p><b>Metode.</b> Trendkanal: lineær regression af log(kurs) mod tid over hele perioden; båndene ligger ±1σ og ±2σ af residualerne fra trenden. σ-position viser, hvor mange standardafvigelser dagens kurs ligger fra trenden. MA200 = simpelt 200-dages gennemsnit. 200W MA = gennemsnit af de seneste 200 ugentlige lukkekurser (vises, hvor der er nok historik). RSI = 14 dage (Wilder). VIX: Bollinger Bands 20 dage ± 2σ. CPI vises som årlig stigning i procent (ikke sæsonkorrigeret).</p>
     <p><b>Kilder.</b> Kurser: Yahoo Finance (reserve: CryptoCompare). Tokens i Krypto-søgningen hentes direkte fra Binance (reserve: Coinbase), når du søger. Fear &amp; Greed: CNN og CoinMarketCap. ISM PMI: Institute for Supply Management via Nasdaq og Trading Economics. Fed-rente: New York Fed. CPI: U.S. Bureau of Labor Statistics. Siden genbygges hver halve time; aktier og VIX bevæger sig kun i børsens åbningstid. Ikke investeringsrådgivning.</p>
   </div>
 </div>
@@ -210,6 +210,13 @@ h3{font:700 14px/1.3 var(--body);margin:0}
   }
   const legend = (items) => '<div class="legend">' + items.map(([c, t, dash]) => `<span><i class="${dash ? 'dash' : ''}" style="border-color:${c}"></i>${t}</span>`).join('') + '</div>';
   const later = (fn) => requestAnimationFrame(() => requestAnimationFrame(fn));
+  // 200-ugers gennemsnit: ugentlige lukkekurser (søndag, UTC), lagt ud på dagene i samme uge
+  function weeklyMA(dates, close, n) {
+    const wk = []; const wkOf = dates.map(d => { const t = new Date(d + 'T00:00:00Z'); const sun = new Date(t.getTime() + ((7 - t.getUTCDay()) % 7) * 864e5); return sun.toISOString().slice(0, 10); });
+    for (let i = 0; i < dates.length; i++) { if (!wk.length || wk[wk.length - 1].w !== wkOf[i]) wk.push({w: wkOf[i], c: close[i]}); else wk[wk.length - 1].c = close[i]; }
+    const m = sma(wk.map(x => x.c), n); const map = new Map(wk.map((x, i) => [x.w, m[i]]));
+    return wkOf.map(w => map.get(w) ?? null);
+  }
   const sma = (x, n) => { const o = new Array(x.length).fill(null); let s = 0; for (let i = 0; i < x.length; i++) { s += x[i]; if (i >= n) s -= x[i - n]; if (i >= n - 1) o[i] = s / n; } return o; };
 
   function rsiChip(r) { return r == null ? '' : r >= 70 ? `<span class="chip warn">RSI ${fmt(r, 0)} · overkøbt</span>` : r <= 30 ? `<span class="chip warn">RSI ${fmt(r, 0)} · oversolgt</span>` : `<span class="chip">RSI ${fmt(r, 0)}</span>`; }
@@ -328,7 +335,7 @@ h3{font:700 14px/1.3 var(--body);margin:0}
   }
 
   // ---------- kurs + MA200 (aktier og tokens) ----------
-  function maPanel(host, {title, sub, dates, close, ma, color, note}) {
+  function maPanel(host, {title, sub, dates, close, ma, wma, color, note}) {
     host.innerHTML = '';
     const n = close.length, last = close[n - 1], prev = close[n - 2];
     const m = ma[n - 1];
@@ -336,17 +343,22 @@ h3{font:700 14px/1.3 var(--body);margin:0}
     const y1 = yIdx > 0 ? (last / close[yIdx] - 1) * 100 : null;
     const head = el('div', {className: 'p-head'}, `<h3>${title} <span class="sub">${sub}</span></h3>`);
     host.append(head);
-    host.insertAdjacentHTML('beforeend', legend([[color, 'Kurs'], [css('--ma'), 'MA200']]));
+    const hasW = wma && wma.some(v => v != null);
+    const w = hasW ? wma[n - 1] : null;
+    host.insertAdjacentHTML('beforeend', legend([[color, 'Kurs'], [css('--ma'), 'MA200']].concat(hasW ? [[css('--wma'), '200W MA']] : [])));
     const c = el('div', {className: 'chart'}); host.append(c);
     host.append(el('div', {className: 'kv'}, `
       <div><span class="label">Kurs</span><b>${fmtA(last)}</b></div>
       <div><span class="label">I dag</span><b class="${last >= prev ? 'up' : 'down'}">${pct((last / prev - 1) * 100, 2)}</b></div>
       <div><span class="label">MA200</span><b>${m == null ? '–' : fmtA(m)}</b></div>
       <div><span class="label">Afstand til MA200</span><b class="${m != null && last >= m ? 'up' : 'down'}">${m == null ? '–' : pct((last / m - 1) * 100)}</b></div>
-      <div><span class="label">1 år</span><b class="${y1 >= 0 ? 'up' : 'down'}">${pct(y1)}</b></div>`));
+      <div><span class="label">1 år</span><b class="${y1 >= 0 ? 'up' : 'down'}">${pct(y1)}</b></div>${w != null ? `
+      <div><span class="label">200W MA</span><b>${fmtA(w)}</b></div>
+      <div><span class="label">Afstand til 200W</span><b class="${last >= w ? 'up' : 'down'}">${pct((last / w - 1) * 100)}</b></div>` : ''}`));
     if (note) host.append(el('div', {className: 'msg'}, note));
     const ch = mkChart(c);
     addLine(ch, css('--ma'), 2, 0, 'MA200').setData(line(dates, ma));
+    if (hasW) addLine(ch, css('--wma'), 2, 0, '200W').setData(line(dates, wma));
     addLine(ch, color, 2, 0, title.replace(/<[^>]+>/g, '')).setData(line(dates, close));
     head.append(segButtons([['6M', .5], ['1Å', 1], ['2Å', 2], ['Alt', 0]], 1, (y) => setRange(ch, dates, y)));
     later(() => setRange(ch, dates, 1));
@@ -388,7 +400,7 @@ h3{font:700 14px/1.3 var(--body);margin:0}
         const r = await fetch('stocks/' + hit[2], {cache: 'no-store'}); const s = await r.json();
         if (stockChart) { dropChart(stockChart); stockChart = null; }
         building = 'aktier';
-        stockChart = maPanel(out, {title: esc(s.t), sub: esc(s.n) + ' · seneste ' + s.dates[s.dates.length - 1], dates: s.dates, close: s.close, ma: s.sma200, color: css('--stk')});
+        stockChart = maPanel(out, {title: esc(s.t), sub: esc(s.n) + ' · seneste ' + s.dates[s.dates.length - 1], dates: s.dates, close: s.close, ma: s.sma200, wma: s.wma200, color: css('--stk')});
         msg.textContent = ''; store.set('stock', s.t);
       } catch (e) { msg.className = 'msg err'; msg.textContent = 'Kunne ikke hente kursen. Prøv igen om lidt.'; }
     }
@@ -404,7 +416,10 @@ h3{font:700 14px/1.3 var(--body);margin:0}
     const ok = (r) => { if (!r.ok) throw new Error(r.status); return r.json(); };
     for (const host of ['https://data-api.binance.vision', 'https://api.binance.com']) {
       try {
-        const k = await fetch(`${host}/api/v3/klines?symbol=${sym}USDT&interval=1d&limit=1000`).then(ok);
+        let k = await fetch(`${host}/api/v3/klines?symbol=${sym}USDT&interval=1d&limit=1000`).then(ok);
+        if (Array.isArray(k) && k.length === 1000) {
+          try { const older = await fetch(`${host}/api/v3/klines?symbol=${sym}USDT&interval=1d&limit=1000&endTime=${k[0][0] - 1}`).then(ok); if (Array.isArray(older)) k = older.concat(k); } catch (e) {}
+        }
         if (Array.isArray(k) && k.length > 20) return {src: 'Binance ' + sym + '/USDT', rows: k.map(x => [new Date(x[0]).toISOString().slice(0, 10), +x[4]])};
       } catch (e) {}
     }
@@ -442,7 +457,7 @@ h3{font:700 14px/1.3 var(--body);margin:0}
         const dates = rows.map(r => r[0]), close = rows.map(r => r[1]);
         if (tokenChart) { dropChart(tokenChart); tokenChart = null; }
         building = 'krypto';
-        tokenChart = maPanel(out, {title: q, sub: 'USD · ' + src + ' · ' + rows.length + ' dage', dates, close, ma: sma(close, 200), color: css('--tok'),
+        tokenChart = maPanel(out, {title: q, sub: 'USD · ' + src + ' · ' + rows.length + ' dage', dates, close, ma: sma(close, 200), wma: weeklyMA(dates, close, 200), color: css('--tok'),
           note: rows.length < 200 ? 'Under 200 dages historik – MA200 kan ikke beregnes endnu.' : ''});
         msg.textContent = ''; store.set('token', q);
       } catch (e) { msg.className = 'msg err'; msg.textContent = `Fandt ikke ${q} på Binance eller Coinbase. Tjek symbolet (fx SOL, LINK, PEPE).`; }
